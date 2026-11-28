@@ -1,0 +1,361 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global primitive helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Entity validation blueprints
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidBoundedStringArray(arr, maxItems) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 80));
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'academicRole', 'avatarId', 'theme',
+          'dailyStreak', 'speechSessions', 'completedChallenges',
+          'vocabMastered', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'academicRole', 'avatarId', 'theme',
+          'dailyStreak', 'speechSessions', 'completedChallenges',
+          'vocabMastered', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidString(data.displayName, 1, 80)
+        && isValidString(data.academicRole, 1, 100)
+        && data.avatarId in ['crescent', 'cedar', 'quill', 'compass', 'scholar']
+        && data.theme in ['light', 'dark']
+        && data.dailyStreak is int && data.dailyStreak >= 0 && data.dailyStreak <= 10000
+        && data.speechSessions is int && data.speechSessions >= 0 && data.speechSessions <= 100000
+        && isValidBoundedStringArray(data.completedChallenges, 100)
+        && isValidBoundedStringArray(data.vocabMastered, 100)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuizAttempt(data) {
+      return data.keys().hasAll([
+          'uid', 'category', 'difficulty', 'score', 'totalQuestions',
+          'percentage', 'durationSeconds', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'category', 'difficulty', 'score', 'totalQuestions',
+          'percentage', 'durationSeconds', 'createdAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidString(data.category, 1, 80)
+        && data.difficulty in ['Easy', 'Medium', 'Hard', 'Mixed']
+        && data.score is int && data.score >= 0 && data.score <= 200
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 200
+        && data.score <= data.totalQuestions
+        && data.percentage is int && data.percentage >= 0 && data.percentage <= 100
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 14400
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSpeechDraft(data) {
+      return data.keys().hasAll([
+          'uid', 'title', 'topic', 'arguments', 'conclusion',
+          'wordCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'title', 'topic', 'arguments', 'conclusion',
+          'wordCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidString(data.title, 1, 140)
+        && isValidString(data.topic, 1, 200)
+        && isValidString(data.arguments, 1, 8000)
+        && isValidString(data.conclusion, 0, 3000)
+        && data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 50000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDebateArg(data) {
+      return data.keys().hasAll([
+          'uid', 'topic', 'stance', 'forPoints', 'againstPoints',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'topic', 'stance', 'forPoints', 'againstPoints',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidString(data.topic, 1, 240)
+        && data.stance in ['For', 'Against', 'Balanced']
+        && isValidString(data.forPoints, 0, 4000)
+        && isValidString(data.againstPoints, 0, 4000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookmark(data) {
+      return data.keys().hasAll(['uid', 'articleId', 'title', 'category', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'articleId', 'title', 'category', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidId(data.articleId)
+        && isValidString(data.title, 1, 200)
+        && isValidString(data.category, 1, 80)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCustomArticle(data) {
+      return data.keys().hasAll([
+          'uid', 'title', 'category', 'summary', 'content', 'dateLabel', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'title', 'category', 'summary', 'content', 'dateLabel', 'createdAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidString(data.title, 1, 200)
+        && isValidString(data.category, 1, 80)
+        && isValidString(data.summary, 1, 600)
+        && isValidString(data.content, 1, 8000)
+        && isValidString(data.dateLabel, 1, 60)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLearningGoal(data) {
+      return data.keys().hasAll([
+          'uid', 'title', 'targetCount', 'currentCount', 'completed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'title', 'targetCount', 'currentCount', 'completed', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidString(data.title, 1, 140)
+        && data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 1000
+        && data.currentCount is int && data.currentCount >= 0 && data.currentCount <= 1000
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['uid', 'type', 'title', 'detail', 'dayKey', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'type', 'title', 'detail', 'dayKey', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.type in ['quiz', 'speech', 'debate', 'challenge', 'article', 'vocab', 'goal']
+        && isValidString(data.title, 1, 180)
+        && isValidString(data.detail, 1, 240)
+        && data.dayKey is string && data.dayKey.size() == 10 && data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt is timestamp;
+    }
+
+    // User profile document
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'academicRole', 'avatarId', 'theme', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'dailyStreak', 'completedChallenges', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'speechSessions', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'vocabMastered', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      match /quizAttempts/{attemptId} {
+        allow get: if isValidId(userId) && isValidId(attemptId) && isOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && resource.data.uid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(attemptId)
+          && isOwner(userId)
+          && isValidQuizAttempt(incoming())
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(attemptId) && isOwner(userId);
+      }
+
+      match /speeches/{speechId} {
+        allow get: if isValidId(userId) && isValidId(speechId) && isOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && resource.data.uid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(speechId)
+          && isOwner(userId)
+          && isValidSpeechDraft(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(speechId)
+          && isOwner(userId)
+          && isValidSpeechDraft(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'topic', 'arguments', 'conclusion', 'wordCount', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(speechId) && isOwner(userId);
+      }
+
+      match /debateArgs/{argId} {
+        allow get: if isValidId(userId) && isValidId(argId) && isOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && resource.data.uid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(argId)
+          && isOwner(userId)
+          && isValidDebateArg(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(argId)
+          && isOwner(userId)
+          && isValidDebateArg(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'topic', 'stance', 'forPoints', 'againstPoints', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(argId) && isOwner(userId);
+      }
+
+      match /bookmarks/{bookmarkId} {
+        allow get: if isValidId(userId) && isValidId(bookmarkId) && isOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && resource.data.uid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(bookmarkId)
+          && isOwner(userId)
+          && isValidBookmark(incoming())
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(bookmarkId) && isOwner(userId);
+      }
+
+      match /customArticles/{articleId} {
+        allow get: if isValidId(userId) && isValidId(articleId) && isOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && resource.data.uid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(articleId)
+          && isOwner(userId)
+          && isValidCustomArticle(incoming())
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(articleId) && isOwner(userId);
+      }
+
+      match /goals/{goalId} {
+        allow get: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && resource.data.uid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(goalId)
+          && isOwner(userId)
+          && isValidLearningGoal(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(goalId)
+          && isOwner(userId)
+          && isValidLearningGoal(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'targetCount', 'currentCount', 'completed', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(goalId) && isOwner(userId);
+      }
+
+      match /activities/{activityId} {
+        allow get: if isValidId(userId) && isValidId(activityId) && isOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && resource.data.uid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(activityId)
+          && isOwner(userId)
+          && isValidActivityLog(incoming())
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(activityId) && isOwner(userId);
+      }
+    }
+  }
+}

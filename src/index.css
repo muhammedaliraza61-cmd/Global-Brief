@@ -1,0 +1,64 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --emerald-primary: #174C3C;
+  --sage-secondary: #A7BDAA;
+  --bg-ivory: #F7F6F0;
+  --card-white: #FFFFFF;
+  --gold-accent: #C5A66A;
+  --text-charcoal: #252B29;
+  --border-editorial: #E2DFD5;
+}
+
+.dark {
+  --bg-ivory: #0D1613;
+  --card-white: #131F1B;
+  --text-charcoal: #ECEBE4;
+  --border-editorial: #22342D;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  h1, h2, .font-editorial {
+    font-family: 'Fraunces', Georgia, serif;
+    text-wrap: balance;
+  }
+
+  code, pre, .font-mono-tabular {
+    font-family: 'IBM Plex Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes editorialFade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-editorial {
+  animation: editorialFade 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-editorial {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

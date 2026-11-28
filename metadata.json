@@ -1,0 +1,6 @@
+{
+  "name": "INSIGHT PAKISTAN",
+  "description": "Educational platform for Pakistan and international current affairs, general knowledge mastery, public speaking training, and personal learning analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
