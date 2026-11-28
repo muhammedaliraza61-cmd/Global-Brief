@@ -33,7 +33,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, googleProvider, handleFirestoreError, isFirebaseConfigured, OperationType } from '../firebase';
 import { CURATED_NEWS_BRIEFS } from '../data/newsData';
 import {
   ActivityLog,
@@ -334,7 +334,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsFetchedAt, setNewsFetchedAt] = useState<string | null>(null);
 
-  const isCloudSynced = Boolean(authReady && user && user.emailVerified);
+  const isCloudSynced = Boolean(isFirebaseConfigured && db && authReady && user && user.emailVerified);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -448,6 +448,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Listen to Firebase Auth state
   useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -467,10 +471,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Bootstrap Firestore user doc & subscribe to real-time subcollections ONLY when verified
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) return;
+    if (!isFirebaseConfigured || !db || !authReady || !user || !user.emailVerified) return;
 
+    const firestore = db;
     let cancelled = false;
-    const userDocRef = doc(db, 'users', user.uid);
+    const userDocRef = doc(firestore, 'users', user.uid);
 
     const bootstrapAndListen = async () => {
       try {
@@ -516,12 +521,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
 
           const existingCols = await getDocs(
-            query(collection(db, 'users', user.uid, 'collections'), where('uid', '==', user.uid))
+            query(collection(firestore, 'users', user.uid, 'collections'), where('uid', '==', user.uid))
           );
           if (existingCols.empty) {
-            const batch = writeBatch(db);
+            const batch = writeBatch(firestore);
             DEFAULT_COLLECTION_DEFS.forEach((colDef) => {
-              batch.set(doc(db, 'users', user.uid, 'collections', colDef.id), {
+              batch.set(doc(firestore, 'users', user.uid, 'collections', colDef.id), {
                 uid: user.uid,
                 name: colDef.name,
                 description: colDef.description,
@@ -529,7 +534,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               });
             });
             createDefaultNotifications().forEach((n) => {
-              batch.set(doc(db, 'users', user.uid, 'notifications', n.id), {
+              batch.set(doc(firestore, 'users', user.uid, 'notifications', n.id), {
                 uid: user.uid,
                 channel: n.channel,
                 title: n.title,
@@ -585,7 +590,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const unsubCols = onSnapshot(
-      query(collection(db, 'users', user.uid, 'collections'), where('uid', '==', user.uid)),
+      query(collection(firestore, 'users', user.uid, 'collections'), where('uid', '==', user.uid)),
       (snap) => {
         const items: LibraryCollection[] = snap.docs
           .map((docItem) => {
@@ -604,7 +609,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const unsubLib = onSnapshot(
-      query(collection(db, 'users', user.uid, 'libraryItems'), where('uid', '==', user.uid)),
+      query(collection(firestore, 'users', user.uid, 'libraryItems'), where('uid', '==', user.uid)),
       (snap) => {
         const items: LibraryItem[] = snap.docs
           .map((docItem) => {
@@ -629,7 +634,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const unsubHistory = onSnapshot(
-      query(collection(db, 'users', user.uid, 'readingHistory'), where('uid', '==', user.uid)),
+      query(collection(firestore, 'users', user.uid, 'readingHistory'), where('uid', '==', user.uid)),
       (snap) => {
         const items: ReadingHistoryItem[] = snap.docs
           .map((docItem) => {
@@ -651,7 +656,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const unsubQuizzes = onSnapshot(
-      query(collection(db, 'users', user.uid, 'quizAttempts'), where('uid', '==', user.uid)),
+      query(collection(firestore, 'users', user.uid, 'quizAttempts'), where('uid', '==', user.uid)),
       (snap) => {
         const items: QuizAttempt[] = snap.docs
           .map((docItem) => {
@@ -673,7 +678,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const unsubNotifs = onSnapshot(
-      query(collection(db, 'users', user.uid, 'notifications'), where('uid', '==', user.uid)),
+      query(collection(firestore, 'users', user.uid, 'notifications'), where('uid', '==', user.uid)),
       (snap) => {
         const items: UserNotification[] = snap.docs
           .map((docItem) => {
@@ -695,7 +700,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const unsubAct = onSnapshot(
-      query(collection(db, 'users', user.uid, 'activities'), where('uid', '==', user.uid)),
+      query(collection(firestore, 'users', user.uid, 'activities'), where('uid', '==', user.uid)),
       (snap) => {
         const items: ActivityLog[] = snap.docs
           .map((docItem) => {
@@ -745,6 +750,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Auth methods
   const signInWithGoogle = useCallback(async () => {
+    if (!auth || !googleProvider) {
+      return { ok: false, error: 'Firebase authentication is not configured in this environment yet.' };
+    }
     try {
       await setPersistence(auth, browserLocalPersistence);
       await signInWithPopup(auth, googleProvider);
@@ -757,6 +765,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const registerWithEmail = useCallback(
     async ({ fullName, username, email, password }: { fullName: string; username: string; email: string; password: string }) => {
+      if (!auth) {
+        return { ok: false, error: 'Firebase authentication is not configured in this environment yet.' };
+      }
       try {
         await setPersistence(auth, browserLocalPersistence);
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
@@ -784,6 +795,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loginWithEmail = useCallback(
     async ({ email, password, rememberMe }: { email: string; password: string; rememberMe: boolean }) => {
+      if (!auth) {
+        return { ok: false, error: 'Firebase authentication is not configured in this environment yet.' };
+      }
       try {
         await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
         const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -801,6 +815,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const sendResetEmail = useCallback(async (email: string) => {
+    if (!auth) {
+      return { ok: false, error: 'Firebase authentication is not configured in this environment yet.' };
+    }
     try {
       await sendPasswordResetEmail(auth, email.trim());
       return { ok: true };
@@ -810,7 +827,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const resendVerification = useCallback(async () => {
-    if (!auth.currentUser) return { ok: false, error: 'Please sign in first.' };
+    if (!auth?.currentUser) return { ok: false, error: 'Please sign in first.' };
     try {
       await sendEmailVerification(auth.currentUser);
       showToast('Verification email sent.');
@@ -821,7 +838,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [showToast]);
 
   const refreshVerification = useCallback(async () => {
-    if (!auth.currentUser) return false;
+    if (!auth?.currentUser) return false;
     await auth.currentUser.reload();
     const updated = auth.currentUser;
     setUser(updated);
@@ -835,7 +852,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateUserPassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
-      const current = auth.currentUser;
+      const current = auth?.currentUser;
       if (!current || !current.email) {
         return { ok: false, error: 'Password changes apply to email/password accounts.' };
       }
@@ -854,7 +871,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const requestEmailChange = useCallback(
     async (newEmail: string, currentPassword: string) => {
-      const current = auth.currentUser;
+      const current = auth?.currentUser;
       if (!current || !current.email) {
         return { ok: false, error: 'Please sign in with your account first.' };
       }
@@ -875,14 +892,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteUserAccount = useCallback(
     async (currentPassword?: string) => {
-      const current = auth.currentUser;
+      const current = auth?.currentUser;
       if (!current) return { ok: false, error: 'No signed-in account found.' };
       try {
         if (currentPassword && current.email) {
           const cred = EmailAuthProvider.credential(current.email, currentPassword);
           await reauthenticateWithCredential(current, cred);
         }
-        if (current.emailVerified) {
+        if (current.emailVerified && db) {
           const subNames = ['collections', 'libraryItems', 'readingHistory', 'quizAttempts', 'notifications', 'activities'];
           for (const sub of subNames) {
             const snap = await getDocs(
@@ -908,7 +925,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const signOutUser = useCallback(async () => {
-    await signOut(auth);
+    if (auth) {
+      await signOut(auth);
+    }
     showToast('Signed out cleanly.');
     setActivePage('dashboard');
   }, [showToast]);
@@ -927,7 +946,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createdAtMs: Date.now(),
       };
       setState((prev) => ({ ...prev, activities: [entry, ...prev.activities].slice(0, 60) }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await setDoc(doc(db, 'users', user.uid, 'activities', id), {
             uid: user.uid,
@@ -968,7 +987,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         photoDataUrl: patch.photoDataUrl.slice(0, 138000),
       };
       setState((prev) => ({ ...prev, profile: { ...prev.profile, ...clean } }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await updateDoc(doc(db, 'users', user.uid), {
             ...clean,
@@ -996,7 +1015,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       preferredCountries?: string[];
     }) => {
       setState((prev) => ({ ...prev, profile: { ...prev.profile, ...patch } }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await updateDoc(doc(db, 'users', user.uid), {
             ...patch,
@@ -1016,7 +1035,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         profile: { ...prev.profile, emailNotifications, notificationChannels: channels },
       }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await updateDoc(doc(db, 'users', user.uid), {
             emailNotifications,
@@ -1036,7 +1055,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (briefId: string) => {
       const next = Array.from(new Set([...state.profile.completedBriefIds, briefId])).slice(0, 100);
       setState((prev) => ({ ...prev, profile: { ...prev.profile, completedBriefIds: next } }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await updateDoc(doc(db, 'users', user.uid), {
             completedBriefIds: next,
@@ -1064,7 +1083,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createdAtMs: Date.now(),
       };
       setState((prev) => ({ ...prev, collections: [...prev.collections, newCol] }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await setDoc(doc(db, 'users', user.uid, 'collections', id), {
             uid: user.uid,
@@ -1111,7 +1130,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         libraryItems: [nextItem, ...prev.libraryItems.filter((x) => x.itemId !== safeDocId)],
       }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           const ref = doc(db, 'users', user.uid, 'libraryItems', safeDocId);
           const snap = await getDoc(ref);
@@ -1154,7 +1173,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           x.itemId === safeDocId ? { ...x, collectionName, updatedAtMs: Date.now() } : x
         ),
       }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await updateDoc(doc(db, 'users', user.uid, 'libraryItems', safeDocId), {
             collectionName,
@@ -1176,7 +1195,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         libraryItems: prev.libraryItems.filter((x) => x.itemId !== safeDocId),
       }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await deleteDoc(doc(db, 'users', user.uid, 'libraryItems', safeDocId));
         } catch (err) {
@@ -1213,7 +1232,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         readingHistory: [entry, ...prev.readingHistory.filter((x) => x.itemId !== safeDocId)].slice(0, 50),
       }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           const ref = doc(db, 'users', user.uid, 'readingHistory', safeDocId);
           const snap = await getDoc(ref);
@@ -1265,7 +1284,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createdAtMs: Date.now(),
       };
       setState((prev) => ({ ...prev, quizAttempts: [attempt, ...prev.quizAttempts].slice(0, 50) }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await setDoc(doc(db, 'users', user.uid, 'quizAttempts', id), {
             uid: user.uid,
@@ -1291,7 +1310,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         notifications: prev.notifications.map((n) => (n.id === notifId ? { ...n, read: true } : n)),
       }));
-      if (isCloudSynced && user) {
+      if (isCloudSynced && user && db) {
         try {
           await updateDoc(doc(db, 'users', user.uid, 'notifications', notifId), { read: true });
         } catch (err) {
@@ -1308,10 +1327,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...prev,
       notifications: prev.notifications.map((n) => ({ ...n, read: true })),
     }));
-    if (isCloudSynced && user && unread.length > 0) {
+    if (isCloudSynced && user && db && unread.length > 0) {
+      const firestore = db;
       try {
-        const batch = writeBatch(db);
-        unread.forEach((n) => batch.update(doc(db, 'users', user.uid, 'notifications', n.id), { read: true }));
+        const batch = writeBatch(firestore);
+        unread.forEach((n) => batch.update(doc(firestore, 'users', user.uid, 'notifications', n.id), { read: true }));
         await batch.commit();
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/notifications`);
@@ -1322,10 +1342,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const clearAllNotifications = useCallback(async () => {
     const existing = state.notifications;
     setState((prev) => ({ ...prev, notifications: [] }));
-    if (isCloudSynced && user && existing.length > 0) {
+    if (isCloudSynced && user && db && existing.length > 0) {
+      const firestore = db;
       try {
-        const batch = writeBatch(db);
-        existing.forEach((n) => batch.delete(doc(db, 'users', user.uid, 'notifications', n.id)));
+        const batch = writeBatch(firestore);
+        existing.forEach((n) => batch.delete(doc(firestore, 'users', user.uid, 'notifications', n.id)));
         await batch.commit();
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `users/${user.uid}/notifications`);
